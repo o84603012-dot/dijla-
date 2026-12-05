@@ -95,7 +95,8 @@ const K='payroll-v1';
 let S={emps:[],ents:[],rows:[],open:{}},view='home',sec='sal',eid=null,DL=null,PO=0,hs='',BC=null;
 try{const r=localStorage.getItem(K);if(r)S=JSON.parse(r)}catch(e){}
 try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(e){}
-const save=()=>{BC=null;try{localStorage.setItem(K,JSON.stringify(S))}catch(e){}};
+const persist=()=>{BC=null;try{localStorage.setItem(K,JSON.stringify(S))}catch(e){}};
+const save=()=>{stamp();persist();syncSoon()};
 /* حفظ الملفات: داخل Claude يُستعمل downloads، وخارجه مشاركة الهاتف أو تنزيل عادي */
 DL={save:async({filename,data})=>{
   try{const f=new File([data],filename,{type:data.type||'application/octet-stream'});
@@ -110,6 +111,85 @@ function printFB(html,land){
   try{window.print()}catch(e){alert('تعذر فتح نافذة الطباعة')}
 }
 window.addEventListener('afterprint',()=>{const a=$('pr'),b=$('prs');a&&a.remove();b&&b.remove()});
+/* ===== المزامنة بين الهواتف (Firebase Realtime Database + تشفير على الهاتف) ===== */
+const SYK='payroll-sync';
+let SYC=null;try{SYC=JSON.parse(localStorage.getItem(SYK)||'null')}catch(e){}
+if(SYC&&(!SYC.url||!SYC.pass))SYC=null;
+let SY={busy:false,msg:'',key:null,room:'',kfor:''},SNAP={},ST=0;
+const storeSy=()=>{try{localStorage.setItem(SYK,JSON.stringify(SYC))}catch(e){}};
+const strR=o=>JSON.stringify(o,(k,v)=>k==='u'?undefined:v);
+const kOf=st=>{const m={};
+  (st.emps||[]).forEach(e=>{if(e)m['e:'+e.id]=e});(st.ents||[]).forEach(x=>{if(x)m['x:'+x.id]=x});(st.rows||[]).forEach(r=>{if(r)m['r:'+r.id]=r});
+  Object.keys(st.open||{}).forEach(d=>{if(gd(d)&&st.open[d]&&typeof st.open[d]==='object')m['o:'+d]=st.open[d]});
+  Object.keys(st.dn||{}).forEach(d=>{if(gd(d)&&Array.isArray(st.dn[d]))st.dn[d].forEach(n=>{if(n&&gid(n.id))m['n:'+d+':'+n.id]=n})});
+  return m};
+function snap(){SNAP={};const m=kOf(S);for(const k in m)SNAP[k]=strR(m[k])}
+/* يختم كل سجل جديد أو معدّل بوقت التعديل، ويسجل الحذف كعلامة حذف */
+function stamp(){const m=kOf(S),t=Date.now();if(!S.tomb||typeof S.tomb!=='object')S.tomb={};
+  for(const k in m){const q=strR(m[k]);if(SNAP[k]!==q){m[k].u=t;SNAP[k]=q;delete S.tomb[k]}}
+  for(const k in SNAP)if(!(k in m)){S.tomb[k]=t;delete SNAP[k]}}
+function mergeSt(A,B){
+  const ma=kOf(A),mb=kOf(B),tomb={};
+  [A.tomb,B.tomb].forEach(t=>{if(t&&typeof t==='object')for(const k in t){const v=+t[k];if(isFinite(v)&&(!(k in tomb)||v>tomb[k]))tomb[k]=v}});
+  const pick={};
+  new Set(Object.keys(ma).concat(Object.keys(mb))).forEach(k=>{
+    const a=ma[k],b=mb[k],r=a&&b?((b.u||0)>(a.u||0)?b:a):(a||b);
+    if(k in tomb){if(tomb[k]>=(r.u||0))return;delete tomb[k]}
+    pick[k]=r});
+  const out={emps:[],ents:[],rows:[],open:{},dn:{},tomb,bk:A.bk};
+  Object.keys(ma).concat(Object.keys(mb).filter(k=>!(k in ma))).forEach(k=>{const r=pick[k];if(!r)return;const t=k[0],rest=k.slice(2);
+    if(t==='e')out.emps.push(r);else if(t==='x')out.ents.push(r);else if(t==='r')out.rows.push(r);else if(t==='o')out.open[rest]=r;else{const d=rest.slice(0,10);(out.dn[d]=out.dn[d]||[]).push(r)}});
+  return out}
+const sig=st=>{const m=kOf(st);return Object.keys(m).map(k=>k+'@'+(m[k].u||0)+'@'+h53(strR(m[k]))).sort().join('|')+'#'+Object.keys(st.tomb||{}).sort().map(k=>k+'!'+st.tomb[k]).join('|')};
+const b64e=u=>{let t='';for(let i=0;i<u.length;i++)t+=String.fromCharCode(u[i]);return btoa(t)};
+const b64d=t=>Uint8Array.from(atob(t),c=>c.charCodeAt(0));
+async function syKeys(pass){
+  if(SY.key&&SY.kfor===pass)return;
+  if(!(window.crypto&&crypto.subtle))throw new Error('التشفير غير مدعوم هنا، افتح التطبيق من رابط https');
+  const en=new TextEncoder(),base=await crypto.subtle.importKey('raw',en.encode(pass),'PBKDF2',false,['deriveBits']);
+  const bits=new Uint8Array(await crypto.subtle.deriveBits({name:'PBKDF2',salt:en.encode('payroll-sync-v1'),iterations:200000,hash:'SHA-256'},base,512));
+  SY.key=await crypto.subtle.importKey('raw',bits.slice(0,32),'AES-GCM',false,['encrypt','decrypt']);
+  SY.room=Array.from(bits.slice(32,48)).map(x=>x.toString(16).padStart(2,'0')).join('');SY.kfor=pass}
+async function syEnc(o){const iv=crypto.getRandomValues(new Uint8Array(12)),ct=new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv},SY.key,new TextEncoder().encode(JSON.stringify(o)))),all=new Uint8Array(12+ct.length);all.set(iv);all.set(ct,12);return b64e(all)}
+async function syDec(t){const all=b64d(t),pt=await crypto.subtle.decrypt({name:'AES-GCM',iv:all.slice(0,12)},SY.key,all.slice(12));return JSON.parse(new TextDecoder().decode(pt))}
+function setSy(m){SY.msg=m;const el=$('sy');if(el)el.textContent=m}
+function softRender(){const a=document.activeElement;if($('md').classList.contains('on')||(a&&/INPUT|TEXTAREA|SELECT/.test(a.tagName)))return;render()}
+async function syncNow(){
+  if(!SYC||SY.busy)return;SY.busy=true;setSy('جارٍ المزامنة...');
+  try{
+    if(!navigator.onLine)throw new Error('لا يوجد اتصال بالإنترنت');
+    await syKeys(SYC.pass);
+    const url=SYC.url+'/sync/'+SY.room+'.json',r=await fetch(url,{cache:'no-store'});
+    if(!r.ok)throw new Error('تعذر الاتصال (رمز '+r.status+')، تأكد من الرابط ومن قواعد قاعدة البيانات');
+    const j=await r.json();let remote={emps:[],ents:[],rows:[],open:{},dn:{},tomb:{}};
+    if(j&&typeof j.d==='string'){
+      try{remote=await syDec(j.d)}catch(e){throw new Error('تعذر فك التشفير، تحقق من كلمة سر المزامنة')}
+      if(!okS(remote))throw new Error('بيانات المزامنة غير صالحة')}
+    stamp();
+    const m=mergeSt(S,remote),sm=sig(m),chLocal=sm!==sig(S),needPut=!j||sm!==sig(remote);
+    if(chLocal){S=m;fix();snap();persist()}
+    if(needPut){
+      const p=await fetch(url,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({v:1,t:Date.now(),d:await syEnc(S)})});
+      if(!p.ok)throw new Error('تعذر الحفظ على السيرفر (رمز '+p.status+')، راجع قواعد قاعدة البيانات')}
+    SYC.last=Date.now();storeSy();
+    setSy('تمت المزامنة '+hm()+' — بصمة الاتصال '+SY.room.slice(0,4));
+    if(chLocal)softRender();
+  }catch(e){setSy((e&&e.message)||'فشلت المزامنة')}
+  SY.busy=false}
+function syncSoon(){clearTimeout(ST);if(SYC)ST=setTimeout(()=>syncNow(),3000)}
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&SYC)syncNow()});
+setInterval(()=>{if(SYC&&!document.hidden)syncNow()},90000);
+addEventListener('online',()=>{if(SYC)syncNow()});
+const syBox=()=>`<div class="box"><b>المزامنة بين الهواتف</b><p class="note" id="sy" style="margin:6px 0">${esc(SYC?(SY.msg||(SYC.last?'آخر مزامنة '+new Date(SYC.last).toLocaleString('ar'):'لم تتم مزامنة بعد')):'غير مفعّلة على هذا الهاتف')}</p><div class="acts" style="margin-top:0">${SYC?'<button class="pri" data-sync="1">مزامنة الآن</button>':''}<button data-syncset="1">${SYC?'إعدادات المزامنة':'تفعيل المزامنة'}</button></div></div>`;
+function syncCfg(){
+  modal(`<b>إعداد المزامنة</b><label class="lbl">رابط قاعدة البيانات (Firebase Realtime Database)</label><input id="su" dir="ltr" placeholder="https://xxxx-default-rtdb.firebasedatabase.app" value="${esc(SYC?SYC.url:'')}"><label class="lbl">كلمة سر المزامنة (واحدة لكل الهواتف)</label><input id="sp" type="password" autocomplete="off" value="${esc(SYC?SYC.pass:'')}"><p class="note">البيانات تُشفَّر على الهاتف قبل رفعها فلا يقرؤها أحد بدون كلمة السر. اكتبها بنفس الشكل تماماً على كل الهواتف، واختر كلمة طويلة (12 حرفاً فأكثر). بعد أول مزامنة تحقق أن «بصمة الاتصال» متطابقة على الهواتف، فإن اختلفت فكلمة السر أو الرابط مختلف. كلمة السر تُحفظ في هذا الهاتف ولا يمكن استرجاعها.</p><details><summary>تجهيز Firebase (مرة واحدة فقط)</summary><ol class="note" style="padding-inline-start:18px"><li>افتح console.firebase.google.com وأنشئ مشروعاً جديداً.</li><li>من القائمة Build ثم Realtime Database ثم Create Database.</li><li>افتح تبويب Rules والصق القواعد التالية ثم Publish:<pre dir="ltr" style="white-space:pre-wrap;font-size:11px;user-select:all">{"rules":{"sync":{"$room":{".read":true,".write":true,".validate":"newData.hasChildren(['d','t'])"}}}}</pre></li><li>انسخ رابط القاعدة من أعلى تبويب Data والصقه هنا.</li></ol></details>${SYC?'<button class="dbtn" id="sx" type="button">إيقاف المزامنة على هذا الهاتف</button>':''}`,()=>{
+    const u=$('su').value.trim().replace(/\/+$/,''),pw=$('sp').value;
+    if(!/^https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)*\.(firebaseio\.com|firebasedatabase\.app)$/i.test(u)){alert('رابط قاعدة البيانات غير صحيح');return false}
+    if(pw.length<8){alert('كلمة السر قصيرة (8 أحرف على الأقل)');return false}
+    SYC={url:u,pass:pw,last:0};storeSy();SY.key=null;SY.kfor='';SY.msg='';setTimeout(()=>syncNow(),300)});
+  if($('sx'))$('sx').onclick=()=>{if(confirm('إيقاف المزامنة؟ تبقى البيانات على هذا الهاتف.')){SYC=null;try{localStorage.removeItem(SYK)}catch(e){}SY.key=null;SY.msg='';$('md').classList.remove('on');render()}};
+}
+
 /* القفل بالرقم السري */
 const PK='payroll-pin';
 const h53=s=>{let a=0xdeadbeef,b=0x41c6ce57;for(let i=0;i<s.length;i++){const c=s.charCodeAt(i);a=Math.imul(a^c,2654435761);b=Math.imul(b^c,1597334677)}a=Math.imul(a^(a>>>16),2246822507)^Math.imul(b^(b>>>13),3266489909);b=Math.imul(b^(b>>>16),2246822507)^Math.imul(a^(a>>>13),3266489909);return(4294967296*(2097151&b)+(a>>>0)).toString(36)};
@@ -148,6 +228,7 @@ function fix(){
   if(!Array.isArray(S.rows))S.rows=[];
   if(!S.open||typeof S.open!=='object')S.open={};
   if(!S.dn||typeof S.dn!=='object')S.dn={};
+  if(!S.tomb||typeof S.tomb!=='object')S.tomb={};
   if(Array.isArray(S.led)&&S.led.length){
     S.led.forEach(x=>{const r={id:x.id,date:x.date,time:x.time||'',cur:x.cur||'iqd'};
       if(x.k==='out'){r.out=x.amt;r.outD=x.note}else if(x.k==='in'){r.inn=x.amt;r.inD=x.note}
@@ -353,7 +434,7 @@ function render(){
   if(LK){A.innerHTML=lockHTML();return}
   if(view==='home'){
     PO=0;let tr=0;S.emps.filter(shown).forEach(e=>tr+=calc(e).rem);const tc=dinfo(today()).c;
-    A.innerHTML=`<div class="bar"><h1>رواتب الموظفين</h1></div>${bkWarn()}
+    A.innerHTML=`<div class="bar"><h1>رواتب الموظفين</h1></div>${bkWarn()}${syBox()}
 <div class="box"><b>كشف حساب موظف</b><input type="month" id="month" value="${M}" aria-label="الشهر" style="margin:8px 0"><select id="hs" aria-label="الموظف"><option value="">اختر موظفاً</option>${S.emps.filter(shown).map(e=>`<option value="${e.id}"${e.id===hs?' selected':''}>${esc(e.name)}</option>`).join('')}</select><div id="hr">${hsHTML()}</div></div>
 <div class="tiles">
 <button class="tile" data-go="emps">إضافة موظف<small>${S.emps.length} موظف</small></button>
@@ -563,6 +644,8 @@ document.addEventListener('click',ev=>{
   else if(D.unlock)tryUnlock();
   else if(D.setpin)setPin();
   else if(D.rmpin)rmPin();
+  else if(D.sync)syncNow();
+  else if(D.syncset)syncCfg();
   else if(b.id==='exp'){$('bk').value=JSON.stringify(S);S.bk=today();save()}
   else if(b.id==='imp')restore($('bk').value);
 });
@@ -574,8 +657,9 @@ function tick(){
 }
 setInterval(tick,20000);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)tick()});
-fix();save();
+fix();snap();persist();
 render();
+if(SYC)setTimeout(()=>syncNow(),800);
 
 if('serviceWorker' in navigator&&/^https?:/.test(location.protocol))addEventListener('load',()=>{navigator.serviceWorker.register('./sw.js').catch(()=>{})});
 </script>
