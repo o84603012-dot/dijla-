@@ -97,7 +97,7 @@ const K='payroll-v1';
 let S={emps:[],ents:[],rows:[],open:{}},view='home',sec='sal',eid=null,DL=null,PO=0,hs='',BC=null;
 try{const r=localStorage.getItem(K);if(r)S=JSON.parse(r)}catch(e){}
 try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(e){}
-const save=()=>{BC=null;try{localStorage.setItem(K,JSON.stringify(S))}catch(e){}};
+const save=()=>{BC=null;try{stamp()}catch(e){}try{localStorage.setItem(K,JSON.stringify(S))}catch(e){}if(syOn())schedSync()};
 const $=id=>document.getElementById(id);
 const fmt=n=>Math.round(n).toLocaleString('en-US');
 const fm=(n,c)=>{const s=(+n||0).toLocaleString('en-US',{maximumFractionDigits:2});return c==='usd'?'$'+s:s+' د.ع'};
@@ -124,6 +124,12 @@ function fix(){
 }
 const TY={add:'إضافة',exp:'مصروف',wd:'سحب'};
 const SEC={sal:{t:'الرواتب',types:[]},wd:{t:'سحب',types:['wd','exp']},add:{t:'إضافات',types:['add']}};
+/* تنزيل الملفات في المتصفح العادي (GitHub Pages وغيره) */
+DL={save:async({filename,data})=>{
+  const url=URL.createObjectURL(data),a=document.createElement('a');
+  a.href=url;a.download=filename;a.style.display='none';document.body.appendChild(a);a.click();
+  setTimeout(()=>{a.remove();URL.revokeObjectURL(url)},60000);
+}};
 try{claude.use('downloads').then(d=>{DL=d;if(['detail','ledm','home','ledger','allx'].includes(view))render()}).catch(()=>{})}catch(e){}
 
 const UT=s=>{const p=s.split('-').map(Number);return Date.UTC(p[0],p[1]-1,p[2])/86400000};
@@ -432,7 +438,7 @@ function render(){
 <details><summary>نسخة احتياطية</summary><p class="note">البيانات محفوظة في هذا المتصفح فقط، فاحفظ نسخة بشكل دوري.</p>
 ${DL?'<button class="pri" style="width:100%;margin-bottom:8px" data-bkfile="1">حفظ نسخة كملف</button>':''}
 <label class="lbl">استرجاع من ملف نسخة</label><input type="file" id="bf" accept=".json,application/json">
-<label class="lbl">أو عبر النص</label><textarea id="bk" aria-label="النسخة الاحتياطية"></textarea><div class="acts"><button id="exp">تحديث النص</button><button id="imp">استرجاع</button></div></details>`;
+<label class="lbl">أو عبر النص</label><textarea id="bk" aria-label="النسخة الاحتياطية"></textarea><div class="acts"><button id="exp">تحديث النص</button><button id="imp">استرجاع</button></div></details>${syHTML()}`;
   }else if(view==='ledger'){
     A.innerHTML=bar('صادر ووارد','home')+ledHTML();
   }else if(view==='arch'){
@@ -560,7 +566,7 @@ async function toPdfPages(chunks,land,fname,w){
 }
 function restore(txt){
   try{const o=JSON.parse(txt);if(!Array.isArray(o.emps)||!Array.isArray(o.ents))throw 0;
-    if(confirm('استبدال البيانات الحالية بالنسخة؟')){S=o;fix();S.bk=S.bk||today();save();render()}}
+    if(confirm('استبدال البيانات الحالية بالنسخة؟')){S=o;fix();if(syOn())stampAll();S.bk=S.bk||today();save();render()}}
   catch(x){alert('النسخة غير صالحة')}
 }
 
@@ -634,9 +640,133 @@ document.addEventListener('click',ev=>{
   else if(D.bkfile){
     DL.save({filename:'نسخة-'+today()+'.json',data:new Blob([JSON.stringify(S)],{type:'application/json'})}).then(()=>{S.bk=today();save();render()}).catch(()=>{});
   }
+  else if(b.id==='syon'){
+    const u=$('syu').value.trim().replace(/\/+$/,''),c=$('syc').value.trim();
+    if(!/^https:\/\/[^\s\/]+\.(firebaseio\.com|firebasedatabase\.app)$/.test(u)){alert('اكتب رابط قاعدة البيانات كما يظهر في Firebase (يبدأ بـ https://)');return}
+    if(c.length<8||/[.#$\[\]\/\s]/.test(c)){alert('الرمز 8 أحرف على الأقل، بدون مسافات أو رموز خاصة');return}
+    SY={url:u,code:c};try{localStorage.setItem(SK,JSON.stringify(SY))}catch(e){}
+    SYS='';SYO=true;render();sync();
+  }
+  else if(b.id==='sysync')sync();
+  else if(b.id==='syoff'){if(confirm('إيقاف المزامنة على هذا الهاتف؟ تبقى البيانات محفوظة هنا.')){SY={url:'',code:''};try{localStorage.removeItem(SK)}catch(e){}render()}}
   else if(b.id==='exp'){$('bk').value=JSON.stringify(S);S.bk=today();save()}
   else if(b.id==='imp')restore($('bk').value);
 });
+/* ---------- المزامنة بين الأجهزة (Firebase Realtime Database عبر REST) ---------- */
+const SK='payroll-sync';
+let SY={url:'',code:''},SYS='',SYO=false,syBusy=false,syT=null,syPend=false,shadow={},useEt=true,GC='';
+try{const r=JSON.parse(localStorage.getItem(SK)||'null');if(r&&r.url&&r.code)SY=r}catch(e){}
+const syOn=()=>!!(SY.url&&SY.code);
+const rk=o=>{const c=Object.assign({},o);delete c.u;return cj(c)};
+const cj=v=>Array.isArray(v)?'['+v.map(cj).join(',')+']':v&&typeof v==='object'?'{'+Object.keys(v).filter(k=>v[k]!==undefined).sort().map(k=>JSON.stringify(k)+':'+cj(v[k])).join(',')+'}':JSON.stringify(v);
+const strip=o=>({emps:o.emps,ents:o.ents,rows:o.rows,open:o.open,dn:o.dn});
+const busy=()=>$('md').classList.contains('on')||/^(INPUT|TEXTAREA|SELECT)$/.test((document.activeElement||{}).tagName||'');
+const genCode=()=>{if(!GC){const a='abcdefghijkmnpqrstuvwxyz23456789',v=new Uint8Array(20);(window.crypto||{getRandomValues:x=>x.forEach((_,i)=>x[i]=Math.random()*256)}).getRandomValues(v);GC=[...v].map(n=>a[n%a.length]).join('')}return GC};
+function rebuildShadow(){
+  shadow={};
+  ['emps','ents','rows'].forEach(k=>S[k].forEach(x=>{shadow[x.id]=rk(x)}));
+  for(const d in S.open)shadow['o'+d]=rk(S.open[d]);
+}
+function stamp(){
+  const now=Date.now();
+  ['emps','ents','rows'].forEach(k=>S[k].forEach(x=>{const j=rk(x);if(shadow[x.id]!==j){x.u=now;shadow[x.id]=j}}));
+  for(const d in S.open){const x=S.open[d],j=rk(x);if(shadow['o'+d]!==j){x.u=now;shadow['o'+d]=j}}
+}
+function stampAll(){
+  const now=Date.now();
+  ['emps','ents','rows'].forEach(k=>S[k].forEach(x=>{x.u=now}));
+  for(const d in S.open)S.open[d].u=now;
+  rebuildShadow();
+}
+/* الدمج: لا يوجد حذف في البرنامج، لذلك نجمع السجلات من الجهازين، وعند التعارض يفوز الأحدث تعديلاً */
+function mergeS(L,R){
+  const o={};
+  ['emps','ents','rows'].forEach(k=>{
+    const m=new Map();
+    (L[k]||[]).forEach(x=>m.set(x.id,x));
+    (R[k]||[]).forEach(x=>{const y=m.get(x.id);if(!y||(x.u||0)>(y.u||0))m.set(x.id,x)});
+    o[k]=[...m.values()].sort((a,b)=>String(a.id).localeCompare(String(b.id)));
+  });
+  o.open=Object.assign({},L.open);
+  const ro=R.open||{};
+  for(const d in ro){const y=o.open[d];if(!y||(ro[d].u||0)>(y.u||0))o.open[d]=ro[d]}
+  o.dn={};
+  const ld=L.dn||{},rd=R.dn||{};
+  new Set(Object.keys(ld).concat(Object.keys(rd))).forEach(d=>{
+    const m=new Map();
+    (ld[d]||[]).concat(rd[d]||[]).forEach(n=>{if(!m.has(n.id))m.set(n.id,n)});
+    o.dn[d]=[...m.values()].sort((a,b)=>(a.at+a.t).localeCompare(b.at+b.t));
+  });
+  return o;
+}
+function applyMerged(Mg){
+  S.emps=Mg.emps;S.ents=Mg.ents;S.rows=Mg.rows;S.open=Mg.open;S.dn=Mg.dn;
+  fix();rebuildShadow();BC=null;
+  try{localStorage.setItem(K,JSON.stringify(S))}catch(e){}
+  if(busy())syPend=true;else render();
+}
+const setSt=t=>{SYS=t;const x=$('sys');if(x)x.textContent=t};
+const syErr=e=>/http40[13]/.test(e.message)?'قواعد قاعدة البيانات تمنع الوصول، راجع خطوة «Rules»':/http404/.test(e.message)?'رابط قاعدة البيانات غير صحيح':e.name==='TypeError'?'لا يوجد اتصال بالإنترنت أو الرابط غير صحيح':e.message;
+async function rq(u,o){
+  try{return await fetch(u,o)}
+  catch(e){
+    if(!useEt)throw e;
+    const h=Object.assign({},o.headers);delete h['X-Firebase-ETag'];delete h['if-match'];
+    useEt=false;
+    try{return await fetch(u,Object.assign({},o,{headers:h}))}catch(e2){useEt=true;throw e2}
+  }
+}
+async function sync(){
+  if(!syOn()||syBusy)return;
+  syBusy=true;setSt('جارٍ المزامنة…');
+  try{
+    const u=SY.url.replace(/\/+$/,'')+'/payroll/'+encodeURIComponent(SY.code)+'.json';
+    let ok=false;
+    for(let i=0;i<4&&!ok;i++){
+      stamp();
+      const g=await rq(u,{cache:'no-store',headers:useEt?{'X-Firebase-ETag':'true'}:{}});
+      if(!g.ok)throw new Error('http'+g.status);
+      const et=useEt?g.headers.get('ETag'):null;
+      const rem=await g.json();
+      const R=rem&&rem.d?JSON.parse(rem.d):null;
+      const L=strip(S),Mg=R?mergeS(L,R):L;
+      if(R&&cj(Mg)!==cj(L))applyMerged(Mg);
+      if(!R||cj(Mg)!==cj(R)){
+        const h={'Content-Type':'application/json'};if(et)h['if-match']=et;
+        const p=await rq(u,{method:'PUT',headers:h,body:JSON.stringify({d:JSON.stringify(Mg),t:Date.now()})});
+        if(p.status===412)continue;
+        if(!p.ok)throw new Error('http'+p.status);
+      }
+      ok=true;
+    }
+    if(!ok)throw new Error('الخادم مشغول، حاول بعد قليل');
+    setSt('آخر مزامنة '+hm());
+  }catch(e){setSt('تعذرت المزامنة: '+syErr(e))}
+  syBusy=false;
+}
+function schedSync(){clearTimeout(syT);syT=setTimeout(sync,1500)}
+function syHTML(){
+  const on=syOn();
+  const rules='{"rules":{"payroll":{"$code":{".read":true,".write":true}}}}';
+  return `<details id="sydet"${SYO?' open':''}><summary>المزامنة بين الهواتف${on?' ✓':''}</summary>`+(on?
+  `<p class="note" id="sys">${esc(SYS||'مفعّلة')}</p>
+<p class="note">رمز المزامنة (سري):</p><div class="box" style="direction:ltr;text-align:left;user-select:all;font-weight:800;overflow-wrap:anywhere">${esc(SY.code)}</div>
+<div class="acts"><button class="pri" id="sysync">مزامنة الآن</button><button id="syoff">إيقاف</button></div>
+<p class="note">لربط هاتف آخر: افتح البرنامج عليه ← «المزامنة بين الهواتف» ← أدخل نفس الرابط ونفس الرمز. التغييرات تصل تلقائياً خلال ثوانٍ، ويمكن العمل بدون إنترنت ثم تُدمج البيانات عند عودة الاتصال.</p>`
+  :`<p class="note">تحتاج مرة واحدة فقط إلى قاعدة بيانات مجانية من Firebase:</p>
+<p class="note">1) افتح console.firebase.google.com وأنشئ مشروعاً.<br>2) من القائمة: Build ← Realtime Database ← Create Database.<br>3) افتح تبويب Rules والصق النص التالي ثم Publish:</p>
+<textarea readonly style="height:64px" onclick="this.select()" aria-label="قواعد Firebase">${esc(rules)}</textarea>
+<p class="note">4) انسخ رابط قاعدة البيانات من أعلى صفحة Data والصقه هنا:</p>
+<label class="lbl">رابط قاعدة البيانات</label><input id="syu" dir="ltr" placeholder="https://xxxx-default-rtdb.firebaseio.com" autocapitalize="off" autocomplete="off">
+<label class="lbl">رمز المزامنة (سري، استعمل نفس الرمز في كل الهواتف)</label><input id="syc" dir="ltr" value="${genCode()}" autocapitalize="off" autocomplete="off">
+<div class="acts"><button class="pri" id="syon">تفعيل المزامنة</button></div>
+<p class="note">أي شخص يعرف الرمز والرابط يستطيع قراءة البيانات، فلا تشاركهما مع غير موثوق.</p>`)+`</details>`;
+}
+document.addEventListener('toggle',ev=>{if(ev.target&&ev.target.id==='sydet')SYO=ev.target.open},true);
+setInterval(()=>{if(!syOn()||document.hidden)return;if(syPend&&!busy()){syPend=false;render()}sync()},10000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)sync()});
+window.addEventListener('online',()=>sync());
+
 /* انتهاء اليوم عند 12 ليلاً: يبدأ يوم جديد ويبقى السابق محفوظاً في الأرشيف */
 function tick(){
   const t=today();if(t===curDay)return;
@@ -645,8 +775,9 @@ function tick(){
 }
 setInterval(tick,20000);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)tick()});
-fix();save();
+fix();rebuildShadow();save();
 render();
+if(syOn())sync();
 </script>
 </body>
 </html>
