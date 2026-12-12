@@ -157,7 +157,7 @@ const K='payroll-v1';
 let S={emps:[],ents:[],rows:[],open:{}},view='home',sec='sal',eid=null,DL={save:dlSave},PO=0,hs='',BC=null;
 try{const r=localStorage.getItem(K);if(r)S=JSON.parse(r)}catch(e){}
 try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(e){}
-const save=()=>{BC=null;try{localStorage.setItem(K,JSON.stringify(S))}catch(e){}};
+const save=()=>{BC=null;S.mt=Date.now();try{localStorage.setItem(K,JSON.stringify(S))}catch(e){}if(typeof syncPush==='function')syncPush()};
 const $=id=>document.getElementById(id);
 const fmt=n=>Math.round(n).toLocaleString('en-US');
 const fm=(n,c)=>{const s=(+n||0).toLocaleString('en-US',{maximumFractionDigits:2});return c==='usd'?'$'+s:s+' د.ع'};
@@ -497,6 +497,7 @@ function render(){
 <button class="tile" data-go="cos" style="grid-column:1/-1;min-height:84px;background:#3b8fd9;color:#fff;border-color:#3b8fd9"><span>حساب الشركات</span><small style="color:#eaf4fd">${S.cos.length} شركة — سحب البضاعة والدفعات وسندات الدفع</small></button>
 </div>
 <button data-go="allx" style="width:100%;margin-top:10px">تصدير PDF لكل البرنامج</button>
+${syncHTML()}
 <details><summary>نسخة احتياطية</summary><p class="note">البيانات محفوظة في هذا المتصفح فقط، فاحفظ نسخة بشكل دوري.</p>
 ${DL?'<button class="pri" style="width:100%;margin-bottom:8px" data-bkfile="1">حفظ نسخة كملف</button>':''}
 <label class="lbl">استرجاع من ملف نسخة</label><input type="file" id="bf" accept=".json,application/json">
@@ -811,6 +812,42 @@ async function toPdfPages(chunks,land,fname,w,sc,q){
   }catch(err){if(!err||err.code!=='declined')alert('تعذر إنشاء الملف: '+((err&&err.message)||err))}
   b.remove();$('md').classList.remove('on');
 }
+/* ---------- المزامنة عبر Firebase Realtime Database (رابط + كلمة سر) ---------- */
+const SK='payroll-sync';let SY=null;try{SY=JSON.parse(localStorage.getItem(SK))}catch(e){}
+const syCfg=()=>{try{localStorage.setItem(SK,JSON.stringify(SY))}catch(e){}};
+let syT=null,syBusy=false,syMsg='';
+function syShow(m){syMsg=m;const e=$('sysm');if(e)e.textContent=m}
+async function syHash(pw){const d=await crypto.subtle.digest('SHA-256',new TextEncoder().encode('payroll|'+pw));return [...new Uint8Array(d)].map(x=>x.toString(16).padStart(2,'0')).join('').slice(0,40)}
+function syApi(m,body){return fetch(SY.url+'/sync/'+SY.id+'.json',{method:m,headers:{'Content-Type':'application/json'},body:body?JSON.stringify(body):undefined}).then(r=>{if(!r.ok)throw new Error(r.status===401||r.status===403?'القواعد (Rules) تمنع الوصول':'خطأ '+r.status);return r.json()})}
+function syPush(){
+  if(!SY||!SY.id||syBusy)return Promise.resolve();syBusy=true;
+  return syApi('PUT',S).then(()=>{SY.last=Date.now();syCfg();syShow('تمت المزامنة '+hm())}).catch(e=>syShow('تعذرت المزامنة: '+e.message)).finally(()=>{syBusy=false});
+}
+function syncPush(){if(!SY||!SY.id)return;clearTimeout(syT);syT=setTimeout(syPush,1500)}
+function syPull(force){
+  if(!SY||!SY.id)return Promise.resolve();
+  return syApi('GET').then(o=>{
+    if(!o)return syPush();
+    if(!Array.isArray(o.emps)||!Array.isArray(o.ents))throw new Error('بيانات غير صالحة');
+    if(force||(o.mt||0)>(S.mt||0)){
+      S=o;fix();try{localStorage.setItem(K,JSON.stringify(S))}catch(e){}
+      SY.last=Date.now();syCfg();syShow('تم تحديث البيانات من السحابة '+hm());
+      const a=document.activeElement;if(!$('md').classList.contains('on')&&!(a&&/INPUT|TEXTAREA|SELECT/.test(a.tagName)))render();
+    }else if((S.mt||0)>(o.mt||0)){return syPush()}
+    else syShow('البيانات محدّثة '+hm());
+  }).catch(e=>syShow('تعذرت المزامنة: '+e.message));
+}
+function syncHTML(){
+  if(SY&&SY.id)return `<details><summary>المزامنة بين الأجهزة ✓</summary><p class="note" id="sysm">${esc(syMsg||'متصلة')}</p>
+<p class="note" dir="ltr" style="text-align:start">${esc(SY.url)}</p>
+<div class="acts"><button class="pri" data-synow="1">مزامنة الآن</button><button data-sysoff="1">فصل</button></div></details>`;
+  return `<details><summary>المزامنة بين الأجهزة</summary><p class="note">أدخل رابط قاعدة Firebase وكلمة سر من اختيارك. استخدم نفس الرابط ونفس كلمة السر في كل جهاز. الصور تبقى على الجهاز ولا تُزامَن.</p>
+<label class="lbl">رابط قاعدة البيانات</label><input id="syu" type="url" dir="ltr" placeholder="https://xxxx-default-rtdb.firebaseio.com" autocomplete="off">
+<label class="lbl">كلمة السر</label><input id="syp" type="password" autocomplete="off">
+<button class="pri" style="width:100%;margin-top:8px" data-syon="1">تفعيل المزامنة</button><p class="note" id="sysm"></p></details>`;
+}
+setInterval(()=>{if(SY&&SY.id&&!document.hidden)syPull()},30000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&SY&&SY.id)syPull()});
 function restore(txt){
   try{const o=JSON.parse(txt);if(!Array.isArray(o.emps)||!Array.isArray(o.ents))throw 0;
     modal('<b>استبدال البيانات الحالية بالنسخة؟</b>',()=>{S=o;fix();S.bk=S.bk||today();save()});okBtn('استبدال')}
@@ -844,7 +881,16 @@ document.addEventListener('change',ev=>{
 });
 document.addEventListener('click',ev=>{
   const b=ev.target.closest('button');if(!b)return;const D=b.dataset;
-  if(D.tog){SH=!SH;render()}
+  if(D.syon){
+    let u=$('syu').value.trim().replace(/\/+$/,''),pw=$('syp').value;
+    if(!/^https:\/\/[^\s]+$/.test(u)){alert('اكتب رابط قاعدة البيانات كاملاً (يبدأ بـ https://)');return}
+    if(pw.length<6){alert('كلمة السر 6 أحرف على الأقل');return}
+    syShow('جارٍ الاتصال…');
+    syHash(pw).then(id=>{SY={url:u,id:id,last:0};syCfg();return syApi('GET')}).then(o=>o?syPull(true):syPush()).then(()=>{if(SY&&SY.last){syShow('تم التفعيل');render()}else{SY=null;try{localStorage.removeItem(SK)}catch(e){}}}).catch(e=>{SY=null;try{localStorage.removeItem(SK)}catch(x){}syShow('تعذر الاتصال: '+e.message)});
+  }
+  else if(D.synow){syShow('جارٍ المزامنة…');syPull()}
+  else if(D.sysoff){SY=null;try{localStorage.removeItem(SK)}catch(e){}syMsg='';render()}
+  else if(D.tog){SH=!SH;render()}
   else if(D.togrec){SR=!SR;try{localStorage.setItem('payroll-sr',SR?'1':'0')}catch(e){}render()}
   else if(D.togst){SC=!SC;try{localStorage.setItem('payroll-sc',SC?'1':'0')}catch(e){}render()}
   else if(D.togsum){SB=!SB;try{localStorage.setItem('payroll-sb',SB?'1':'0')}catch(e){}render()}
@@ -956,8 +1002,8 @@ function tick(){
 }
 setInterval(tick,20000);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)tick()});
-fix();save();
-render();
+fix();try{localStorage.setItem(K,JSON.stringify(S))}catch(e){}
+render();if(SY&&SY.id)syPull();
 </script>
 </body>
 </html>
