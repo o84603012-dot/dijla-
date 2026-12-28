@@ -3,6 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#0f8b8d">
 <link rel="apple-touch-icon" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAALQAAAC0CAIAAACyr5FlAAADL0lEQVR4nO3bsW0bSRiAUfrg0MA5uy5cxrXgzIkKMK4O42C4ACaXqQWVoS6cOVDo4AICAiH7M0lpObMLvxcJSnY0+vTvkuK8+vPTvzv4mT9mL4D1EgdJHCRxkMRBEgdJHCRxkMRBEgdJHCRxkMRBEgdJHCRxkMRBEgdJHCRxkMRBEgdJHCRxkMRBEgdJHCRxkMRBEgdJHCRxkMRBEgdJHCRxkMRBEgdJHCRxkMRBEgdJHCRxkMRBEgdJHCRxkMRBEgdJHKTXsxew+/bxZvYS1uvtl/3Eq8+MQxYnHbZoViJz4pDFRWYlMuGZQxnPM37fRsehjJcYvHtD41DGy43cQy9lSePiMDaWMmwnTQ7SoDiMjWWN2U+TgyQOkjhI4iCJgyQOkjhI4iCJgyQOkjhI4iCJgyQOkjhI4iDNP/G2OW9u/p67gIf93ZgLieMC07M4OCzj9bv3176Q28q5VlLGo+/3t9e+hDjOsrYyDq7dh9vKaU/K+Pr5v1krOfjrnw+PX3+/v73e/cXkuMz0MkauQRwnHI+NNZRxcLyS691cxEESB8kD6cKOnxZ3a7oTPYPJsaQnZfz0OxsijsVUB9vtQxzL+HUBG+1DHAs453e/xT7EQRIHSRwkcZDEsYBz3una4rth4ljGr3/3WyxjJ44FVQEbLWMnjmX92MF2y9j5x9viNl3DEyYHSRwkcZxwfIJoPf8fOV6JDxivxRr6GLYGD6SnPezvjj9mvIY+Hl313JvJcZZhx1Mvcu0TkeI419r6cFZ2XR72d2tIZNgyPHNcbA19jGFykMRBEgdJHCRxkMRBEgdJHCRxkMRBEgdJHCRxkMRBGhTH2y/7MRf6TYzZT5ODNC4Ow2Mpw3bS5CANjcPweLmRezh6cujjJQbv3oTbij6eZ/y+zfn0+eHn/PbxZsrVN2fWn9PMowkSOWnulJ1/bsVdZrW8lCWJgyQOkjhI4iCJgyQOkjhI4iCJgyQOkjhI4iCJgyQOkjhI4iCJgyQOkjhI4iCJgyQOkjhI4iCJgyQOkjhI4iCJgyQOkjhI4iCJgyQOkjhI4iCJgyQOkjhI4iCJgyQOkjhI4iCJg/Q/eJ+Nj4t7QeIAAAAASUVORK5CYII=">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -1214,5 +1216,6 @@ fix();save();
 render();
 syncNow();
 </script>
+<script>if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});</script>
 </body>
 </html>
