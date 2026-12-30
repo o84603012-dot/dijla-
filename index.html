@@ -574,9 +574,8 @@ ${isDij()?`<button class="tile" data-go="cos" style="grid-column:1/-1;min-height
 ${isDij()?'<button data-go="allx" style="width:100%;margin-top:10px">تصدير PDF لكل البرنامج</button>':''}
 <div class="box"><b>الحساب: ${uName(U)}</b><div class="acts">${isDij()?`<button data-chpin="${U}">تغيير رمز الدخول</button>`:''}<button data-lgout="1">تسجيل الخروج</button></div>${isDij()?'<label class="lbl">إعادة تعيين رمز مستخدم آخر</label><div class="acts" style="flex-wrap:wrap">'+UL.filter(z=>z[0]!==U).map(z=>`<button data-chpin="${z[0]}">${z[1]}</button>`).join('')+'</div>':''}</div>
 ${isDij()?`${U==='ali'?`<div class="box"><b>المزامنة بين الأجهزة</b><p class="note" id="sysb">${syStatus()}</p>
-<input id="sya" placeholder="apiKey" autocomplete="off" style="margin-bottom:6px"><input id="syd" placeholder="databaseURL (https://...)" autocomplete="off" style="margin-bottom:6px"><input id="sye" placeholder="بريد المزامنة" autocomplete="off" style="margin-bottom:6px"><input id="syp" type="password" placeholder="كلمة مرور المزامنة" autocomplete="off" style="margin-bottom:6px">
-<label class="lbl">أو الصق رمز المزامنة (من جهاز آخر)</label><textarea id="syc" aria-label="رمز المزامنة"></textarea>
-<div class="acts"><button class="pri" data-sysave="1">حفظ وتفعيل</button><button data-synow="1">مزامنة الآن</button></div><div class="acts"><button data-sycopy="1">عرض رمز المزامنة</button><button data-syoff="1">إيقاف</button></div></div>`:''}
+<input id="syd" placeholder="رابط القاعدة، أو الصق رابط الربط" autocomplete="off" style="margin-bottom:6px"><input id="syp" type="password" placeholder="كلمة مرور المزامنة" autocomplete="off" style="margin-bottom:6px">
+<div class="acts"><button class="pri" data-sysave="1">حفظ وتفعيل</button><button data-synow="1">مزامنة الآن</button></div><div class="acts"><button class="pri" data-sylink="1">ربط هاتف آخر</button></div><div class="acts"><button data-syoff="1">إيقاف</button></div></div>`:''}
 <details><summary>نسخة احتياطية</summary><p class="note">البيانات محفوظة في هذا المتصفح فقط، فاحفظ نسخة بشكل دوري.</p>
 ${DL?'<button class="pri" style="width:100%;margin-bottom:8px" data-bkfile="1">حفظ نسخة كملف</button>':''}
 <label class="lbl">استرجاع من ملف نسخة</label><input type="file" id="bf" accept=".json,application/json">
@@ -964,14 +963,13 @@ document.addEventListener('click',ev=>{
   else if(D.lgin)doLogin()
   else if(D.lgout)logout(false)
   else if(D.sysave&&U==='ali'){
-    let c=null;const t=$('syc').value.trim();
-    if(t){c=syParse(t);if(!c){alert('رمز المزامنة غير صالح');return}}
-    else{c={k:$('sya').value.trim(),d:$('syd').value.trim(),e:$('sye').value.trim(),p:$('syp').value};
-      if(!c.k||!c.e||!c.p||!/^https:\/\//.test(c.d)){alert('أكمل الحقول الأربعة، وعنوان القاعدة يبدأ بـ https://');return}}
+    if($('syd').value.includes('#link=')){syJoin($('syd').value);return}
+    const c={d:$('syd').value.trim(),p:$('syp').value};
+    if(!/^https:\/\/\S+$/.test(c.d)||c.p.length<12){alert('أدخل رابط القاعدة (يبدأ بـ https://) وكلمة مرور من 12 خانة على الأقل');return}
     syEnable(c);render()}
   else if(D.synow&&U==='ali'){if(!SY.cfg){alert('فعّل المزامنة أولاً');return}syncNow()}
-  else if(D.sycopy&&U==='ali'){if(!SY.cfg){alert('فعّل المزامنة أولاً');return}$('syc').value=syCode(SY.cfg);$('syc').select();try{navigator.clipboard.writeText($('syc').value)}catch(e){}alert('الرمز ظاهر في الصندوق، انسخه وأرسله للأجهزة الأخرى (يحتوي كلمة المرور)')}
-  else if(D.syoff&&U==='ali'){SY.cfg=null;SY.tok=SY.ref=null;SY.st='off';try{localStorage.removeItem(SYK);localStorage.removeItem(SYB);const o=imgState();o.sent={};localStorage.setItem(SYI,JSON.stringify(o))}catch(e){}SBS={h:{},lp:0};render()}
+  else if(D.sylink&&U==='ali'){syShare()}
+  else if(D.syoff&&U==='ali'){SY.cfg=null;SY.tok=null;SY.st='off';try{localStorage.removeItem(SYK);localStorage.removeItem(SYB);const o=imgState();o.sent={};localStorage.setItem(SYI,JSON.stringify(o))}catch(e){}SBS={h:{},lp:0};render()}
   else if(D.chpin)chPin(D.chpin)
   else if(D.delrow)delRow(D.delrow)
   else if(D.tog){SH=!SH;render()}
@@ -1084,7 +1082,7 @@ document.addEventListener('click',ev=>{
 const SYK='payroll-sync',SYB='payroll-sync-base',SYCOL=['emps','ents','rows','cos','ctx'];
 let SY={cfg:null,tok:null,exp:0,ref:null,busy:false,st:'off',msg:'',at:'',tm:null,applying:false};
 let SBS={h:{},lp:0};
-try{SY.cfg=JSON.parse(localStorage.getItem(SYK)||'null')}catch(e){}
+try{SY.cfg=JSON.parse(localStorage.getItem(SYK)||'null');if(SY.cfg&&SY.cfg.k)SY.cfg=null}catch(e){}
 try{SBS=JSON.parse(localStorage.getItem(SYB)||'null')||{h:{},lp:0}}catch(e){}
 const ser=o=>JSON.stringify(o,(k,v)=>v&&typeof v==='object'&&!Array.isArray(v)?Object.keys(v).sort().reduce((r,x)=>(r[x]=v[x],r),{}):v);
 function syStatus(){
@@ -1110,20 +1108,14 @@ function syApply(key,rec){
   else if(c==='meta'&&id==='vn'){S.vn=Math.max(S.vn||0,(rec&&rec.v)||0)}
 }
 function sySaveBase(){try{localStorage.setItem(SYB,JSON.stringify(SBS))}catch(e){}}
-async function syTok(){
-  const c=SY.cfg;if(SY.tok&&Date.now()<SY.exp-60000)return SY.tok;
-  let r;
-  if(SY.ref){
-    r=await fetch('https://securetoken.googleapis.com/v1/token?key='+encodeURIComponent(c.k),{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'grant_type=refresh_token&refresh_token='+encodeURIComponent(SY.ref)});
-    if(r.ok){const j=await r.json();SY.tok=j.id_token;SY.ref=j.refresh_token||SY.ref;SY.exp=Date.now()+(+j.expires_in||3600)*1000;return SY.tok}
-    SY.ref=null;
-  }
-  r=await fetch('https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key='+encodeURIComponent(c.k),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:c.e,password:c.p,returnSecureToken:true})});
-  const j=await r.json();
-  if(!r.ok)throw new Error(j&&j.error&&j.error.message==='INVALID_LOGIN_CREDENTIALS'?'بريد أو كلمة مرور المزامنة غير صحيحة':'فشل تسجيل الدخول للمزامنة');
-  SY.tok=j.idToken;SY.ref=j.refreshToken;SY.exp=Date.now()+(+j.expiresIn||3600)*1000;return SY.tok;
+async function syTok(){   // مسار سري مشتق من كلمة المرور
+  const c=SY.cfg;if(SY.tok&&SY.tokFor===c.p)return SY.tok;
+  const enc=new TextEncoder();
+  const k=await crypto.subtle.importKey('raw',enc.encode(c.p),'PBKDF2',false,['deriveBits']);
+  const b=await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt:enc.encode('payroll-sync-v2'),iterations:200000},k,256);
+  SY.tokFor=c.p;SY.tok=[...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('');return SY.tok;
 }
-const syUrl=(p,q)=>SY.cfg.d.replace(/\/+$/,'')+'/'+p+'.json?auth='+encodeURIComponent(SY.tok)+(q||'');
+const syUrl=(p,q)=>SY.cfg.d.replace(/\/+$/,'')+'/'+p.replace(/^payroll/,'sync/'+SY.tok)+'.json'+(q?'?'+q.slice(1):'');
 function syEditing(){const m=$('md');if(m&&m.classList.contains('on'))return true;const a=document.activeElement;return !!(a&&/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)&&a.id!=='lgp'&&view!=='home')}
 /* ---------- مزامنة صور القوائم: payroll/imgs/{id} = {v,d} ---------- */
 const SYI='payroll-img-sync';
@@ -1199,9 +1191,36 @@ async function syncNow(){
   SY.busy=false;syShow();
 }
 function syncSoon(){if(!SY.cfg||SY.applying)return;clearTimeout(SY.tm);SY.tm=setTimeout(syncNow,1500)}
-function syCode(c){return btoa(unescape(encodeURIComponent(JSON.stringify(c))))}
-function syParse(t){try{const c=JSON.parse(decodeURIComponent(escape(atob(t.trim()))));if(c&&c.k&&c.d&&c.e&&c.p&&/^https:\/\//.test(c.d))return c}catch(e){}return null}
-function syEnable(c){SY.cfg=c;SY.tok=SY.ref=null;SY.st='wait';try{localStorage.setItem(SYK,JSON.stringify(c))}catch(e){}syncNow()}
+/* ---------- ربط هاتف آخر برابط: البيانات بعد # فلا تُرسل إلى الخادم ---------- */
+function syLink(c){return location.href.split('#')[0]+'#link='+btoa(unescape(encodeURIComponent(JSON.stringify({d:c.d,p:c.p})))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')}
+function syReadLink(t){try{
+  const c=JSON.parse(decodeURIComponent(escape(atob(t.split('#link=')[1].trim().replace(/-/g,'+').replace(/_/g,'/')))));
+  const u=new URL(c.d);
+  if(u.protocol==='https:'&&/\.(firebaseio\.com|firebasedatabase\.app)$/.test(u.hostname)&&typeof c.p==='string'&&c.p.length>=12)return{d:c.d,p:c.p};
+}catch(e){}return null}
+function syJoin(t){
+  const c=syReadLink(t);if(!c){alert('رابط الربط غير صالح');return}
+  if(!confirm('ربط هذا الهاتف بالمزامنة؟\nالقاعدة: '+new URL(c.d).hostname+'\nستُدمج بيانات هذا الهاتف مع البيانات المشتركة. وافق فقط إذا كان الرابط منك.'))return;
+  syEnable(c);if(U)render();alert('تم الربط، وبدأت المزامنة. أبقِ الإنترنت متصلاً.');
+}
+async function syShare(){
+  if(!SY.cfg){alert('فعّل المزامنة أولاً');return}
+  const url=syLink(SY.cfg);
+  if(navigator.share){try{await navigator.share({title:'ربط هاتف',text:url});return}catch(e){if(e.name==='AbortError')return}}
+  try{await navigator.clipboard.writeText(url);alert('نُسخ رابط الربط، أرسله للهاتف الآخر')}catch(e){prompt('انسخ رابط الربط',url)}
+}
+function syFromUrl(){
+  if(!location.hash.startsWith('#link='))return;
+  const t=location.href;history.replaceState(null,'',location.pathname+location.search);syJoin(t);
+}
+window.addEventListener('hashchange',syFromUrl);
+window.addEventListener('load',()=>setTimeout(syFromUrl,300));
+function syEnable(c){
+  let old=null;try{old=JSON.parse(localStorage.getItem('payroll-sync-last'))}catch(e){}
+  SY.cfg=c;SY.tok=null;SY.st='wait';
+  if(!old||old.d!==c.d||old.p!==c.p){SBS={h:{},lp:0};sySaveBase();try{const o=imgState();o.sent={};localStorage.setItem(SYI,JSON.stringify(o))}catch(e){}}
+  try{localStorage.setItem(SYK,JSON.stringify(c));localStorage.setItem('payroll-sync-last',JSON.stringify(c))}catch(e){}
+  syncNow()}
 setInterval(()=>{if(SY.cfg&&!document.hidden)syncNow()},20000);
 window.addEventListener('online',()=>syncNow());
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)syncNow()});
